@@ -123,6 +123,8 @@ require __DIR__ . '/pruebas_agrupar_comanda.php';
 require __DIR__ . '/pruebas_cortes_wansoft.php';
 // Formas de pago en tabla y Terminal (nota de venta y factura; apagados por defecto)
 require __DIR__ . '/pruebas_formas_pago_estilo.php';
+// Pase de mesa y QR de reseña (piezas 50 y 45, 2026-12-01)
+require __DIR__ . '/pruebas_pase_mesa_estilo.php';
 
 // el catálogo completo de los 11 tipos tiene prueba (salvo los de comanda/antro, que se cubren abajo)
 $pendientes = [];

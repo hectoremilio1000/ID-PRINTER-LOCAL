@@ -1716,6 +1716,173 @@ class PrinterController
     }
 
     /**
+     * PASE DE MESA (Pieza 50, spec «Reservaciones nivel OpenTable», 2026-12-01).
+     * POST /printers/print-pase-mesa
+     *
+     * La anfitriona sienta a un grupo y le entrega este papel al mesero. Se imprime en la impresora de red que
+     * elige en Anfitrión. Body: { printerName, jobUid?, data: { restaurante?, mesa, mesasUnidas?: string[],
+     *   mesero?, personas?, hora?, origen?: 'reserva'|'espera'|'sin_reserva', nombre?, horaReserva?, motivo?,
+     *   nota?, anfitrion?, style? } } — o un arreglo de esos trabajos.
+     */
+    public function printPaseMesa(Request $request, Response $response, $args = [])
+    {
+        try {
+            $jobs = $request->getParsedBody();
+            if (!is_array($jobs)) {
+                $jobs = json_decode((string) $request->getBody(), true);
+            }
+            if (isset($jobs['printerName']) && isset($jobs['data'])) {
+                $jobs = [$jobs];
+            }
+            if (!is_array($jobs)) {
+                $response->getBody()->write(json_encode(['success' => 0, 'message' => 'El cuerpo debe ser un array JSON válido.'], JSON_UNESCAPED_UNICODE));
+                return $response->withHeader('Content-Type', 'application/json');
+            }
+
+            $results = [];
+            foreach ($jobs as $job) {
+                $printerName = $job['printerName'] ?? null;
+                $data = is_array($job['data'] ?? null) ? $job['data'] : [];
+                if (!$printerName) {
+                    $results[] = ['success' => 0, 'message' => 'Nombre de impresora es requerido', 'printer_name' => $printerName];
+                    continue;
+                }
+                if (trim((string) ($data['mesa'] ?? '')) === '') {
+                    $results[] = ['success' => 0, 'message' => 'Falta la mesa del pase', 'printer_name' => $printerName];
+                    continue;
+                }
+
+                $printer = null;
+                $printerClosed = false;
+                $connector = null;
+                try {
+                    $connector = new TrackedWindowsPrintConnector($printerName, $job['jobUid'] ?? null);
+                    $printer = new Printer($connector);
+                    $this->renderPaseMesaBody($printer, $data);
+                    $printer->feed(3);
+                    $printer->cut();
+                    $this->repetirCopias($connector, $data);
+                    $printer->close();
+                    $printerClosed = true;
+                    $results[] = [
+                        'success' => 1,
+                        'message' => 'Pase de mesa impreso en ' . $printerName,
+                        'printer_name' => $printerName,
+                        'template' => 'pase_mesa',
+                        'timestamp' => date('Y-m-d H:i:s'),
+                    ];
+                } catch (\Throwable $e) {
+                    $this->abortarTrabajo($connector ?? null, $job['jobUid'] ?? null, $e->getMessage());
+                    $results[] = ['success' => 0, 'message' => 'Error al imprimir: ' . $e->getMessage(), 'printer_name' => $printerName, 'error_type' => 'general'];
+                } finally {
+                    if ($printer && !$printerClosed) {
+                        try {
+                            $printer->close();
+                        } catch (\Throwable $inner) {
+                        }
+                    }
+                }
+            }
+
+            $response->getBody()->write(json_encode($results, JSON_UNESCAPED_UNICODE));
+            return $response->withHeader('Content-Type', 'application/json');
+        } catch (\Throwable $e) {
+            $response->getBody()->write(json_encode(['success' => 0, 'message' => 'Error al procesar el request: ' . $e->getMessage()], JSON_UNESCAPED_UNICODE));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(500);
+        }
+    }
+
+    /** Cuerpo del pase de mesa. Sin estilo: título 1x2 negrita, mesa 2x2 negrita, datos 1x1 (42 columnas). */
+    private function renderPaseMesaBody($printer, array $data): void
+    {
+        $this->iniciarTicket($printer);
+        $est = \App\Support\EstiloTicket::normalizar($data);
+        $V = fn(string $k) => \App\Support\EstiloTicket::visible($est, 'pase_mesa', $k);
+        $W = (int) ($est['columnas'] ?? 42);
+        $pt = \App\Support\EstiloTicket::parte($est, 'titulo', ['ancho' => 1, 'alto' => 2, 'negrita' => true, 'alineacion' => 'centro']);
+        $pe = \App\Support\EstiloTicket::parte($est, 'encabezado', ['ancho' => 2, 'alto' => 2, 'negrita' => true, 'alineacion' => 'centro']);
+        $pd = \App\Support\EstiloTicket::parte($est, 'detalle', ['ancho' => 1, 'alto' => 1, 'negrita' => false, 'alineacion' => 'izq']);
+        $pp = \App\Support\EstiloTicket::parte($est, 'pie', ['ancho' => 1, 'alto' => 1, 'negrita' => false, 'alineacion' => 'izq']);
+        $txt = fn($v) => trim((string) ($v ?? ''));
+        $raya = function () use ($printer, $W) {
+            $printer->setTextSize(1, 1);
+            $printer->setEmphasis(false);
+            $printer->setJustification(Printer::JUSTIFY_LEFT);
+            $printer->text(str_repeat('-', $W) . "\n");
+        };
+        $renglones = function (array $p, string $texto) use ($printer, $W) {
+            \App\Support\EstiloTicket::fijar($printer, $p);
+            $cols = \App\Support\EstiloTicket::columnasEfectivas($W, (int) $p['ancho']);
+            foreach (explode("\n", $texto) as $r) {
+                foreach ($this->partirRenglon($r, $cols) as $l) $printer->text($l . "\n");
+            }
+        };
+
+        if ($V('restaurante') && $txt($data['restaurante'] ?? '') !== '') {
+            $renglones(array_merge($pt, ['alto' => 1]), $txt($data['restaurante']));
+        }
+        $renglones($pt, 'PASE DE MESA');
+        $raya();
+
+        $mesa = 'MESA ' . $txt($data['mesa']);
+        $unidas = array_values(array_filter(array_map(fn($x) => trim((string) $x), (array) ($data['mesasUnidas'] ?? [])), fn($x) => $x !== ''));
+        if ($unidas) $mesa .= ' + ' . implode(', ', $unidas);
+        $renglones($pe, $mesa);
+        $raya();
+
+        $origenes = ['reserva' => 'Reserva', 'espera' => 'Lista de espera', 'sin_reserva' => 'Sin reserva'];
+        $linea = function (string $k, string $etiqueta, $valor) use ($V, $txt, $renglones, $pd) {
+            $v = $txt($valor);
+            if ($v === '' || !$V($k)) return;
+            $renglones($pd, $etiqueta . ': ' . $v);
+        };
+        $linea('mesero', 'Mesero', $data['mesero'] ?? 'Sin mesero');
+        $linea('personas', 'Personas', $data['personas'] ?? '');
+        $linea('hora', 'Hora', $data['hora'] ?? date('H:i'));
+        $linea('origen', 'Origen', $origenes[$data['origen'] ?? ''] ?? '');
+        $linea('nombre', 'Cliente', $data['nombre'] ?? '');
+        $linea('hora_reserva', 'Reserva', $data['horaReserva'] ?? '');
+        $linea('motivo', 'Motivo', $data['motivo'] ?? '');
+        $linea('nota', 'Nota', $data['nota'] ?? '');
+
+        if ($V('anfitrion') && $txt($data['anfitrion'] ?? '') !== '') {
+            $raya();
+            $renglones($pp, 'Lo sentó: ' . $txt($data['anfitrion']));
+        }
+        $this->imprimirLeyenda($printer, $est, 'pase_mesa', $W, $pp);
+
+        if (\App\Support\EstiloTicket::esPrueba($data)) {
+            \App\Support\EstiloTicket::imprimirPrueba($printer, $est);
+        }
+        $printer->setTextSize(1, 1);
+        $printer->setEmphasis(false);
+        $printer->setJustification(Printer::JUSTIFY_LEFT);
+    }
+
+    /**
+     * QR de reseña de Google (Pieza 45, 2026-12-01) en la cuenta y la nota de venta. La URL la manda el POS
+     * (`data.qrResenaUrl`, pasa por el backend para registrar el escaneo). Solo sale si viene la URL y el estilo
+     * del ticket encendió el campo `qr_resena` (apagado por defecto).
+     */
+    private function imprimirQrResena($printer, array $data, string $docType): void
+    {
+        $url = trim((string) ($data['qrResenaUrl'] ?? ''));
+        if ($url === '' || !preg_match('#^https?://#i', $url)) return;
+        $est = \App\Support\EstiloTicket::normalizar($data);
+        if (!\App\Support\EstiloTicket::visible($est, $docType, 'qr_resena')) return;
+        $printer->setTextSize(1, 1);
+        $printer->setEmphasis(false);
+        $printer->setJustification(Printer::JUSTIFY_CENTER);
+        $printer->feed(1);
+        $printer->text("¿Nos dejas tu reseña en Google?\n");
+        $printer->text("Escanea este codigo\n");
+        $printer->feed(1);
+        $printer->qrCode($url, Printer::QR_ECLEVEL_M, 6, Printer::QR_MODEL_2);
+        $printer->feed(1);
+        $printer->setJustification(Printer::JUSTIFY_LEFT);
+    }
+
+    /**
      * Comprobante de PAGO DE COMISIONES a meseros — el equivalente de `print-propinas` para comisiones.
      * POST /printers/print-comisiones
      *
@@ -3781,6 +3948,7 @@ class PrinterController
                     $W = 42; // ancho real: POSBANK A6e Font A = 42 col (self-test)
 
                     $this->printReceiptBody($printer, $data, $W);
+                    $this->imprimirQrResena($printer, $data, 'cuenta');
 
                     $printer->feed(3);
                     $printer->cut();
@@ -4046,6 +4214,16 @@ class PrinterController
         if (!empty($facturarUrl) && $V('qr_factura')) {
             $printer->qrCode($facturarUrl, Printer::QR_ECLEVEL_M, 6, Printer::QR_MODEL_2);
             $printer->feed(1);
+        }
+
+        /* Pieza 45: QR de reseña (si viene la URL y el estilo lo encendió); deja el pie como estaba. */
+        if (!empty($data['qrResenaUrl'])) {
+            $this->imprimirQrResena($printer, $data, 'nota_venta');
+            $printer->setJustification(Printer::JUSTIFY_CENTER);
+            if ($pp !== null) {
+                $printer->setTextSize((int) $pp['ancho'], (int) $pp['alto']);
+                $printer->setEmphasis($nb);
+            }
         }
 
         /* Solo si de verdad se imprimió la leyenda se repone el estado del pie: sin ella no se manda ni un byte más que antes */

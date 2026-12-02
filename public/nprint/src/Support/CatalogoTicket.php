@@ -63,6 +63,7 @@ final class CatalogoTicket
             'total' => ['parte' => 'totales', 'def' => true, 'obl' => true],
             'total_letra' => ['parte' => 'pie', 'def' => true, 'obl' => false],
             'formas_pago' => ['parte' => 'pie', 'def' => true, 'obl' => false],
+            'qr_resena' => ['parte' => 'pie', 'def' => false, 'obl' => false],
             'leyenda_pie' => ['parte' => 'pie', 'def' => false, 'obl' => false, 'texto' => true],
         ],
         'nota_venta' => [
@@ -97,6 +98,7 @@ final class CatalogoTicket
             'terminal' => ['parte' => 'pie', 'def' => false, 'obl' => false],
             'leyenda_no_fiscal' => ['parte' => 'pie', 'def' => true, 'obl' => true],
             'qr_factura' => ['parte' => 'pie', 'def' => true, 'obl' => false],
+            'qr_resena' => ['parte' => 'pie', 'def' => false, 'obl' => false],
             'dias_para_facturar' => ['parte' => 'pie', 'def' => true, 'obl' => false],
             'marca' => ['parte' => 'pie', 'def' => true, 'obl' => false],
             'leyenda_pie' => ['parte' => 'pie', 'def' => false, 'obl' => false, 'texto' => true],
@@ -235,6 +237,21 @@ final class CatalogoTicket
             'desglose_operativo' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
             'totales_seccion' => ['parte' => 'totales', 'def' => true, 'obl' => false],
             'fecha_impresion' => ['parte' => 'pie', 'def' => true, 'obl' => false],
+        ],
+        'pase_mesa' => [
+            'titulo' => ['parte' => 'titulo', 'def' => true, 'obl' => true],
+            'restaurante' => ['parte' => 'titulo', 'def' => true, 'obl' => false],
+            'mesa' => ['parte' => 'encabezado', 'def' => true, 'obl' => true],
+            'mesero' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'personas' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'hora' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'origen' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'nombre' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'hora_reserva' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'motivo' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'nota' => ['parte' => 'detalle', 'def' => true, 'obl' => false],
+            'anfitrion' => ['parte' => 'pie', 'def' => true, 'obl' => false],
+            'leyenda_pie' => ['parte' => 'pie', 'def' => false, 'obl' => false, 'texto' => true],
         ],
     ];
 }
